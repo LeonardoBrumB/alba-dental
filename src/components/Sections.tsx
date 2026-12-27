@@ -95,7 +95,7 @@ export function Team() {
                   <h3 className="mt-6 font-display text-3xl">{d.name}</h3>
                   <p className="mt-1 text-sm font-semibold text-soft">{d.role}</p>
                   <p className="mt-4 leading-relaxed text-soft">{d.focus}</p>
-                  <Link href={`/book?d=${d.id}`} className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold underline-offset-4 hover:underline">Book with Dr. {d.name.split(" ").pop()}</Link>
+                  <Link href={`/book?d=${d.id}`} className="mt-5 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold underline-offset-4 hover:underline">Book with Dr. {d.name.split(" ").pop()}</Link>
                 </article>
               </Reveal>
             </li>

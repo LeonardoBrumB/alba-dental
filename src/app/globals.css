@@ -88,3 +88,15 @@ body {
   .btn::after { display: none; }
   .line-draw { transform: none; transition: none; }
 }
+
+/* 25/12: "o que te incomoda?" muda a cor da faixa e a sugestão */
+.bother { transition: background-color .6s; color: #0e2a33; --soft: #2f464d; }
+.worry { min-height: 48px; padding: 0 22px; border-radius: 999px; border: 1.5px solid currentColor; font-weight: 600; cursor: pointer; transition: background-color .25s, color .25s, border-radius .3s; }
+.worry:hover { border-radius: 14px; }
+.worry[aria-pressed="true"] { background: #0e2a33; color: #fff; border-color: #0e2a33; border-radius: 14px; }
+.answer { background: #fff; border-radius: 160px 160px 24px 24px; padding: 48px 32px 32px; text-align: center; animation: answer .5s cubic-bezier(.2,.8,.2,1) both; }
+.answer-icon { display: inline-flex; width: 72px; height: 72px; align-items: center; justify-content: center; border-radius: 50%; background: #e3edeb; }
+.answer-icon svg { width: 36px; height: 36px; }
+.answer .btn-ink { background: #0e2a33; color: #fff; }
+@keyframes answer { from { opacity: 0; transform: translateY(18px) scale(.97); } }
+@media (prefers-reduced-motion: reduce) { .answer { animation: none; } .bother { transition: none; } }
