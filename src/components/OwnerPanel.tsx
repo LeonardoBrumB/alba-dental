@@ -10,6 +10,8 @@ export default function OwnerPanel() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState("");
   const [asking, setAsking] = useState(0);
+  const [changing, setChanging] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [who, setWho] = useState("Everyone");
 
   const load = useCallback(async () => {
@@ -24,6 +26,16 @@ export default function OwnerPanel() {
     const r = await send({ action: "login", password: new FormData(e.currentTarget).get("password") });
     if (!r.ok) return setError((await r.json()).error);
     load();
+  }
+
+  async function change(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget, f = new FormData(form), others = f.get("others") === "on";
+    if (f.get("next") !== f.get("again")) return setMsg({ ok: false, text: "The two new passwords do not match." });
+    const r = await send({ action: "password", current: f.get("current"), next: f.get("next"), others });
+    if (!r.ok) return setMsg({ ok: false, text: (await r.json()).error });
+    setChanging(false);
+    setMsg({ ok: true, text: others ? "Password changed. Other devices were signed out." : "Password changed." });
   }
 
   if (rows === null)
@@ -56,9 +68,25 @@ export default function OwnerPanel() {
         <p className="mt-2 opacity-80">{active.length} upcoming {active.length === 1 ? "visit" : "visits"}</p>
         <div className="on-dark mt-6 flex flex-wrap gap-3 sm:justify-center">
           <button className="btn btn-accent min-h-11 px-6" onClick={load}>Refresh</button>
-          <button className="btn min-h-11 border border-white/30 px-6" onClick={async () => { await send({ action: "logout" }); setRows(null); }}>Sign out</button>
+          <button className="btn min-h-11 border border-white/30 px-6" onClick={() => { setChanging(!changing); setMsg(null); }}>Change password</button>
+          <button className="btn min-h-11 border border-white/30 px-6" onClick={async () => { await send({ action: "logout" }); setRows(null); setChanging(false); setMsg(null); }}>Sign out</button>
         </div>
       </div>
+
+      {changing && (
+        <form onSubmit={change} className="mx-auto mt-6 grid max-w-sm gap-4 rounded-3xl border border-line bg-white p-6">
+          <h2 className="font-display text-3xl">Change password</h2>
+          <label className="grid gap-2 text-sm font-semibold">Current password<input name="current" type="password" autoComplete="current-password" required className="min-h-12 w-full rounded-full border border-line bg-mist px-5 text-base font-normal" /></label>
+          <label className="grid gap-2 text-sm font-semibold">New password (12 characters or more)<input name="next" type="password" autoComplete="new-password" required minLength={12} className="min-h-12 w-full rounded-full border border-line bg-mist px-5 text-base font-normal" /></label>
+          <label className="grid gap-2 text-sm font-semibold">Repeat the new password<input name="again" type="password" autoComplete="new-password" required minLength={12} className="min-h-12 w-full rounded-full border border-line bg-mist px-5 text-base font-normal" /></label>
+          <label className="flex min-h-11 items-center gap-3"><input type="checkbox" name="others" defaultChecked className="size-5" />Sign out other devices</label>
+          <div className="flex flex-wrap gap-3">
+            <button className="btn btn-ink min-h-11 px-6">Save password</button>
+            <button type="button" className="btn btn-line min-h-11 px-6" onClick={() => { setChanging(false); setMsg(null); }}>Close</button>
+          </div>
+        </form>
+      )}
+      {msg && <p role={msg.ok ? "status" : "alert"} className={`mx-auto mt-4 max-w-sm text-center font-semibold ${msg.ok ? "" : "text-red-800"}`}>{msg.text}</p>}
 
       {people.length > 2 && (
         <div className="mt-6 flex flex-wrap gap-2">

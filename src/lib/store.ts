@@ -1,6 +1,6 @@
 import "server-only";
 import { createClient, type Client } from "@libsql/client";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 
 // Local: file data/booking.db. Online: a Turso database (TURSO_DATABASE_URL, TURSO_AUTH_TOKEN).
@@ -20,6 +20,7 @@ async function init() {
   await c.batch([
     `CREATE TABLE IF NOT EXISTS bookings (id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, person TEXT NOT NULL, service TEXT NOT NULL, date TEXT NOT NULL, start INTEGER NOT NULL, minutes INTEGER NOT NULL, how TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL, note TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', created INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS hits (key TEXT PRIMARY KEY, n INTEGER NOT NULL, first INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK (id=1), salt TEXT NOT NULL, pw TEXT NOT NULL, env TEXT NOT NULL, epoch INTEGER NOT NULL)`,
   ], "write");
   return c;
 }
@@ -85,17 +86,42 @@ export async function cancel(id: number) {
   await (await db()).execute({ sql: "UPDATE bookings SET status='cancelled' WHERE id=?", args: [id] });
 }
 
-// ---- owner panel: one password from the environment, signed cookie, no password stored ----
+// ---- owner panel: first password comes from the environment; once changed, only its scrypt hash is stored ----
 export const ADMIN_COOKIE = "owner_session";
-const sign = (exp: number) => createHmac("sha256", process.env.ADMIN_PASSWORD!).update(String(exp)).digest("hex");
+export const MIN_PASSWORD = 12;
 const same = (a: string, b: string) => timingSafeEqual(Buffer.from(hash(a)), Buffer.from(hash(b)));
-export const adminReady = () => (process.env.ADMIN_PASSWORD?.length ?? 0) >= 12;
-export const checkAdminPassword = (pw: string) => adminReady() && same(pw, process.env.ADMIN_PASSWORD!);
-export const newSession = () => { const exp = now() + 8 * 3600; return `${exp}.${sign(exp)}`; };
-export function validSession(value: string | undefined) {
+const derive = (pw: string, salt: string) => scryptSync(pw, salt, 32).toString("hex");
+export const adminReady = () => (process.env.ADMIN_PASSWORD?.length ?? 0) >= MIN_PASSWORD;
+
+async function ownerRow() {
+  const r = (await (await db()).execute("SELECT salt,pw,env,epoch FROM owner WHERE id=1")).rows[0];
+  return r ? { salt: String(r.salt), pw: String(r.pw), env: String(r.env), epoch: Number(r.epoch) } : null;
+}
+export async function checkAdminPassword(pw: string) {
+  if (!adminReady()) return false;
+  const row = await ownerRow();
+  // a new ADMIN_PASSWORD in the hosting panel is the way back in when the password is forgotten
+  if (!row || row.env !== derive(process.env.ADMIN_PASSWORD!, row.salt)) return same(pw, process.env.ADMIN_PASSWORD!);
+  return same(derive(pw, row.salt), row.pw);
+}
+/** Raising the epoch ends every session that was opened before. */
+export async function changePassword(next: string, signOutOthers: boolean) {
+  const epoch = ((await ownerRow())?.epoch ?? 0) + (signOutOthers ? 1 : 0);
+  const salt = randomBytes(16).toString("hex");
+  await (await db()).execute({
+    sql: "INSERT INTO owner (id,salt,pw,env,epoch) VALUES (1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET salt=excluded.salt, pw=excluded.pw, env=excluded.env, epoch=excluded.epoch",
+    args: [salt, derive(next, salt), derive(process.env.ADMIN_PASSWORD!, salt), epoch],
+  });
+}
+const sign = (exp: number, epoch: number) => createHmac("sha256", process.env.ADMIN_PASSWORD!).update(`${exp}.${epoch}`).digest("hex");
+export async function newSession() {
+  const exp = now() + 8 * 3600;
+  return `${exp}.${sign(exp, (await ownerRow())?.epoch ?? 0)}`;
+}
+export async function validSession(value: string | undefined) {
   if (!value || !adminReady()) return false;
   const [exp, mac] = value.split(".");
-  return Number(exp) > now() && !!mac && same(mac, sign(Number(exp)));
+  return Number(exp) > now() && !!mac && same(mac, sign(Number(exp), (await ownerRow())?.epoch ?? 0));
 }
 
 /** Optional e-mail to the business (never to the address a visitor typed). */
