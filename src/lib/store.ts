@@ -43,6 +43,7 @@ export async function allow(key: string, max: number, windowSeconds: number) {
 async function purge(today: string) {
   const limit = new Date(Date.parse(today) - 30 * 86400000).toISOString().slice(0, 10);
   await (await db()).execute({ sql: "DELETE FROM bookings WHERE date < ?", args: [limit] });
+  await (await db()).execute({ sql: "DELETE FROM hits WHERE first < ?", args: [now() - 86400] }); // attempt counters hold IP addresses
 }
 
 export async function busy(today: string) {
@@ -121,7 +122,12 @@ export async function newSession() {
 export async function validSession(value: string | undefined) {
   if (!value || !adminReady()) return false;
   const [exp, mac] = value.split(".");
-  return Number(exp) > now() && !!mac && same(mac, sign(Number(exp), (await ownerRow())?.epoch ?? 0));
+  if (!(Number(exp) > now()) || !mac || !same(mac, sign(Number(exp), (await ownerRow())?.epoch ?? 0))) return false;
+  return !(await (await db()).execute({ sql: "SELECT 1 FROM hits WHERE key=?", args: [`out:${hash(value)}`] })).rows.length;
+}
+/** Signing out also ends the session on the server, so a copied cookie stops working. */
+export async function endSession(value: string | undefined) {
+  if (await validSession(value)) await allow(`out:${hash(value!)}`, 1, 86400);
 }
 
 /** Optional e-mail to the business (never to the address a visitor typed). */
@@ -139,7 +145,7 @@ export const clientIp = (req: Request) => (req.headers.get("x-forwarded-for")?.s
 /** Only JSON sent by our own pages is accepted. */
 export async function readJson(req: Request): Promise<Record<string, unknown> | null> {
   const origin = req.headers.get("origin");
-  if (origin && new URL(origin).host !== req.headers.get("host")) return null;
+  if (origin && (!URL.canParse(origin) || new URL(origin).host !== req.headers.get("host"))) return null;
   if (!req.headers.get("content-type")?.startsWith("application/json")) return null;
   const raw = await req.text();
   if (raw.length > 4000) return null;

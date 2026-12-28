@@ -1,4 +1,4 @@
-import { clinic, team, treatments } from "@/config/clinic";
+import { clinic, isHoliday, team, treatments } from "@/config/clinic";
 import { clean, hoursUntil, isDate, isEmail } from "./time";
 import type { NewBooking } from "./store";
 
@@ -15,6 +15,7 @@ export function validate(v: Record<string, unknown>): NewBooking | string {
   const date = String(v.date ?? ""), start = Number(v.start);
   if (!isDate(date)) return "Choose a day.";
   const weekday = new Date(date).getUTCDay(), hours = clinic.schedule[weekday];
+  if (isHoliday(date)) return "The clinic is closed on that holiday.";
   if (!hours || !Number.isInteger(start) || start % 30 || start < hours[0] * 60 || start + t.minutes > hours[1] * 60) return "That time is outside opening hours.";
   const ahead = hoursUntil(date, start, TIME_ZONE);
   if (ahead < 1 || ahead > 24 * 31) return "Choose a time in the next few weeks.";

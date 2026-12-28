@@ -31,8 +31,8 @@ export default function Footer() {
         <div>
           <h2 className="text-sm font-semibold text-paper/60">Contact</h2>
           <ul className="mt-4 space-y-1.5">
-            <li><a className="hover:text-accent" href={`tel:${clinic.phone.replace(/[^\d]/g, "")}`}>{clinic.phone}</a></li>
-            <li><a className="hover:text-accent" href={`mailto:${clinic.email}`}>{clinic.email}</a></li>
+            <li><a className="inline-block py-1 hover:text-accent" href={`tel:${clinic.phone.replace(/[^\d]/g, "")}`}>{clinic.phone}</a></li>
+            <li><a className="inline-block py-1 hover:text-accent" href={`mailto:${clinic.email}`}>{clinic.email}</a></li>
           </ul>
           <p className="mt-5 text-sm text-paper/70">Dental emergency? Call us and we will see you the same day when we can.</p>
         </div>

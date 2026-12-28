@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { clinic, team, treatments } from "@/config/clinic";
+import { clinic, isHoliday, team, treatments } from "@/config/clinic";
 import { TreatmentIcon } from "@/components/Icons";
 
 const STEPS = ["Treatment", "Dentist", "Date and time", "Your details"] as const;
@@ -63,9 +63,10 @@ function Wizard() {
 
   async function cancelSaved() {
     if (!saved) return;
-    const r = await api("/api/booking/manage", { ref: saved.ref, action: "cancel" });
-    const j = await r.json();
-    if (!r.ok) return setNotice(j.error);
+    try {
+      const r = await api("/api/booking/manage", { ref: saved.ref, action: "cancel" });
+      if (!r.ok) return setNotice((await r.json()).error);
+    } catch { return setNotice("We could not reach the server. Check your connection and try again."); }
     try { localStorage.removeItem(STORE); } catch {}
     setSaved(null); setDone(null); setStep(0); setTime(""); setDateKey("");
     setNotice("Your appointment was cancelled and the time is free again.");
@@ -87,7 +88,7 @@ function Wizard() {
   }, []);
 
   const selectedDentists = dentist === "any" ? available : available.filter((d) => d.id === dentist);
-  const dayOpen = (d: Date) => !!clinic.schedule[d.getDay()] && selectedDentists.some((x) => x.days.includes(d.getDay()));
+  const dayOpen = (d: Date) => !isHoliday(keyOf(d)) && !!clinic.schedule[d.getDay()] && selectedDentists.some((x) => x.days.includes(d.getDay()));
 
   const selectedDate = days.find((d) => keyOf(d) === dateKey);
   const slots = selectedDate && t
@@ -101,7 +102,12 @@ function Wizard() {
 
   function go(n: number) {
     setStep(n);
-    requestAnimationFrame(() => top.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    requestAnimationFrame(() => {
+      top.current?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+      // the button just pressed is gone, so focus moves to the new question
+      const q = top.current?.querySelector<HTMLElement>("legend, h2");
+      if (q) { q.tabIndex = -1; q.focus({ preventScroll: true }); }
+    });
   }
 
   function validate() {
@@ -267,10 +273,10 @@ function Wizard() {
                 </div>
                 <div>
                   <label className="flex items-start gap-3 text-sm">
-                    <input type="checkbox" checked={form.consent} onChange={(e) => setForm({ ...form, consent: e.target.checked })} className="mt-1 size-5 accent-[var(--ink)]" />
+                    <input type="checkbox" aria-invalid={!!errors.consent} aria-describedby={errors.consent ? "consent-error" : undefined} checked={form.consent} onChange={(e) => setForm({ ...form, consent: e.target.checked })} className="mt-1 size-5 accent-[var(--ink)]" />
                     <span>I agree that my name, email and phone are stored to manage this booking and deleted 30 days after the date. This is a concept clinic: no real visit takes place.</span>
                   </label>
-                  {errors.consent && <p className="mt-1.5 text-sm text-red-800">{errors.consent}</p>}
+                  {errors.consent && <p id="consent-error" className="mt-1.5 text-sm text-red-800">{errors.consent}</p>}
                 </div>
                 <button type="submit" disabled={sending} className="btn btn-accent w-full disabled:opacity-60 sm:w-auto">{sending ? "Booking..." : "Confirm appointment"}</button>
               </div>

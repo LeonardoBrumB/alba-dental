@@ -71,3 +71,6 @@ export const shades = [
   { id: "C1", name: "Cool stone", color: "#D6D1BC" },
   { id: "D2", name: "Natural sand", color: "#D3C298" },
 ];
+
+/** Days the clinic never opens: Christmas and New Year. */
+export const isHoliday = (key: string) => /-(12-25|01-01)$/.test(key);

@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { ADMIN_COOKIE, MIN_PASSWORD, adminReady, allow, cancel, changePassword, checkAdminPassword, clientIp, newSession, readJson, upcoming, validSession } from "@/lib/store";
+import { ADMIN_COOKIE, MIN_PASSWORD, adminReady, allow, cancel, changePassword, checkAdminPassword, clientIp, endSession, newSession, readJson, upcoming, validSession } from "@/lib/store";
 import { TIME_ZONE, personName, serviceName } from "@/lib/rules";
 import { prettyTime, wallNow } from "@/lib/time";
 
@@ -23,7 +23,7 @@ export async function POST(req: Request) {
     await signIn();
     return Response.json({ ok: true });
   }
-  if (v.action === "logout") { jar.delete(ADMIN_COOKIE); return Response.json({ ok: true }); }
+  if (v.action === "logout") { await endSession(jar.get(ADMIN_COOKIE)?.value); jar.delete(ADMIN_COOKIE); return Response.json({ ok: true }); }
   if (!(await validSession(jar.get(ADMIN_COOKIE)?.value))) return no("Sign in.", 401);
   if (v.action === "password") {
     if (!(await allow(`pw:${clientIp(req)}`, 5, 600))) return no("Too many attempts. Please wait 10 minutes.", 429);

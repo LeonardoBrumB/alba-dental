@@ -38,14 +38,14 @@ export default function Header() {
 
         <nav aria-label="Main" className="hidden items-center gap-8 text-[0.95rem] md:flex">
           {links.map(([href, label]) => (
-            <Link key={href} href={href} className="text-soft transition-colors hover:text-ink">
+            <Link key={href} href={href} className="py-2 text-soft transition-colors hover:text-ink">
               {label}
             </Link>
           ))}
         </nav>
 
         <div className="flex items-center gap-2">
-          <a href={`tel:${clinic.phone.replace(/[^\d]/g, "")}`} className="hidden px-3 text-[0.95rem] text-soft transition-colors hover:text-ink lg:block">
+          <a href={`tel:${clinic.phone.replace(/[^\d]/g, "")}`} className="hidden px-3 py-2 text-[0.95rem] text-soft transition-colors hover:text-ink lg:block">
             {clinic.phone}
           </a>
           <Link href="/book" className="btn btn-ink min-h-11 px-5 py-2.5 text-[0.95rem]">
