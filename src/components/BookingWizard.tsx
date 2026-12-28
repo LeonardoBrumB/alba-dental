@@ -104,8 +104,8 @@ function Wizard() {
       </ol>
       <p className="mb-6 text-sm font-semibold text-soft sm:hidden">Step {step + 1} of 4: {STEPS[step]}</p>
 
-      <div className="grid gap-8 lg:grid-cols-[1.5fr_1fr]">
-        <div className="min-h-[26rem]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <div className="min-h-[26rem] min-w-0">
           {step === 0 && (
             <fieldset>
               <legend className="font-display text-4xl md:text-5xl">What brings you in?</legend>
@@ -144,14 +144,14 @@ function Wizard() {
           {step === 2 && (
             <div>
               <h2 className="font-display text-4xl md:text-5xl">Pick a day and time.</h2>
-              <div role="radiogroup" aria-label="Day" className="mt-8 flex gap-2 overflow-x-auto pb-3 [mask-image:linear-gradient(90deg,#000_92%,transparent)]" data-lenis-prevent>
+              <div role="radiogroup" aria-label="Day" className="mt-8 grid grid-cols-[repeat(auto-fill,minmax(3.5rem,1fr))] gap-2">
                 {days.map((d) => {
                   const open = dayOpen(d);
                   const k = keyOf(d);
                   return (
                     <button key={k} role="radio" aria-checked={dateKey === k} disabled={!open}
                       onClick={() => { setDateKey(k); setTime(""); }}
-                      className={`flex min-h-[4.5rem] w-16 shrink-0 flex-col items-center justify-center rounded-2xl border text-center transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 ${dateKey === k ? "border-ink bg-ink text-paper" : "border-line enabled:hover:border-ink"}`}>
+                      className={`flex min-h-[4.5rem] flex-col items-center justify-center rounded-2xl border text-center transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 ${dateKey === k ? "border-ink bg-ink text-paper" : "border-line enabled:hover:border-ink"}`}>
                       <span className="text-xs font-semibold">{DAY_NAMES[d.getDay()]}</span>
                       <span className="font-display text-2xl leading-none">{d.getDate()}</span>
                       <span className="text-[11px]">{d.toLocaleDateString("en-US", { month: "short" })}</span>
