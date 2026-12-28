@@ -59,7 +59,7 @@ export const faqs = [
   { q: "How much will treatment cost?", a: "You get a written estimate after your exam, with options and timing, and nothing starts until you agree. Payment plans and financing are listed here in a real practice." },
   { q: "What if I have a dental emergency?", a: "Call us first. We keep room in each day for pain, swelling, broken or knocked-out teeth, and we will tell you what to do until you arrive." },
   { q: "I am nervous about the dentist. Can you help?", a: "Yes. We explain each step, use numbing gel before any injection, pause whenever you raise a hand and offer sedation for anxious patients." },
-  { q: "What if I need to cancel or move my visit?", a: "Change it up to 24 hours ahead from the link in your confirmation email, or call us." },
+  { q: "What if I need to cancel or move my visit?", a: "Cancel up to 24 hours ahead on this website, from the device you booked with, or call us." },
 ];
 
 export const shades = [
@@ -71,10 +71,3 @@ export const shades = [
   { id: "C1", name: "Cool stone", color: "#D6D1BC" },
   { id: "D2", name: "Natural sand", color: "#D3C298" },
 ];
-
-// Deterministic fake availability so the preview looks alive but stays stable.
-export function isTaken(dateKey: string, dentistId: string, slot: string) {
-  let h = 7;
-  for (const ch of dateKey + dentistId + slot) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return h % 5 === 0;
-}

@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { clinic, isTaken, team, treatments } from "@/config/clinic";
+import { clinic, team, treatments } from "@/config/clinic";
 import { TreatmentIcon } from "@/components/Icons";
 
 const STEPS = ["Treatment", "Dentist", "Date and time", "Your details"] as const;
@@ -13,11 +13,16 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const keyOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const fmtTime = (h: number, m: number) => `${((h + 11) % 12) + 1}:${pad(m)} ${h < 12 ? "am" : "pm"}`;
 
+type Busy = { person: string; date: string; start: number; minutes: number };
+type Saved = { ref: string; text: string };
+const STORE = "alba-booking";
+const api = (path: string, body: object) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
 function slotsFor(date: Date, minutes: number) {
   const hrs = clinic.schedule[date.getDay()];
   if (!hrs) return [];
-  const out: string[] = [];
-  for (let t = hrs[0] * 60; t + minutes <= hrs[1] * 60; t += 30) out.push(fmtTime(Math.floor(t / 60), t % 60));
+  const out: { s: string; start: number }[] = [];
+  for (let t = hrs[0] * 60; t + minutes <= hrs[1] * 60; t += 30) out.push({ s: fmtTime(Math.floor(t / 60), t % 60), start: t });
   return out;
 }
 
@@ -33,7 +38,39 @@ function Wizard() {
   const [time, setTime] = useState("");
   const [form, setForm] = useState({ name: "", email: "", phone: "", notes: "", consent: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<{ who: string } | null>(null);
+  const [busy, setBusy] = useState<Busy[] | null>(null);
+  const [saved, setSaved] = useState<Saved | null>(null);
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState("");
+  const [notice, setNotice] = useState("");
+  const [website, setWebsite] = useState("");
+
+  const loadBusy = useCallback(async () => {
+    try {
+      const r = await fetch("/api/booking", { cache: "no-store" });
+      if (!r.ok) throw new Error();
+      setBusy((await r.json()).busy);
+    } catch { setFailed("Online booking is unavailable right now. Please call us."); }
+  }, []);
+  useEffect(() => {
+    loadBusy();
+    try {
+      const v: Saved | null = JSON.parse(localStorage.getItem(STORE) ?? "null");
+      if (v) api("/api/booking/manage", { ref: v.ref }).then((r) => r.json()).then((j) => { if (j.status === "active") setSaved(v); });
+    } catch {}
+  }, [loadBusy]);
+
+  async function cancelSaved() {
+    if (!saved) return;
+    const r = await api("/api/booking/manage", { ref: saved.ref, action: "cancel" });
+    const j = await r.json();
+    if (!r.ok) return setNotice(j.error);
+    try { localStorage.removeItem(STORE); } catch {}
+    setSaved(null); setDone(null); setStep(0); setTime(""); setDateKey("");
+    setNotice("Your appointment was cancelled and the time is free again.");
+    loadBusy();
+  }
   const top = useRef<HTMLDivElement>(null);
 
   const t = treatments.find((x) => x.id === treatment);
@@ -54,9 +91,11 @@ function Wizard() {
 
   const selectedDate = days.find((d) => keyOf(d) === dateKey);
   const slots = selectedDate && t
-    ? slotsFor(selectedDate, t.minutes).map((s) => ({
+    ? slotsFor(selectedDate, t.minutes).map(({ s, start }) => ({
         s,
-        taken: selectedDentists.filter((x) => x.days.includes(selectedDate.getDay())).every((x) => isTaken(dateKey, x.id, s)),
+        start,
+        taken: !busy || selectedDentists.filter((x) => x.days.includes(selectedDate.getDay()))
+          .every((x) => busy.some((b) => b.person === x.id && b.date === dateKey && b.start < start + t.minutes && b.start + b.minutes > start)),
       }))
     : [];
 
@@ -78,6 +117,26 @@ function Wizard() {
   const who = dentist === "any" ? "First available dentist" : team.find((d) => d.id === dentist)?.name;
   const prettyDate = selectedDate?.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
 
+  async function submit() {
+    if (sending || !validate() || !t) return;
+    const start = slots.find((x) => x.s === time)?.start;
+    setSending(true); setFailed("");
+    try {
+      const r = await api("/api/booking", { service: t.id, person: dentist, date: dateKey, start, ...form, note: form.notes, website });
+      const j = await r.json();
+      if (!r.ok) {
+        setFailed(j.error);
+        if (j.taken) { setTime(""); setStep(2); await loadBusy(); }
+        return;
+      }
+      const v = { ref: j.ref, text: `${t.name} with ${j.personName} on ${prettyDate} at ${time}` };
+      try { localStorage.setItem(STORE, JSON.stringify(v)); } catch {}
+      setSaved(v); setNotice(""); setDone({ who: j.personName }); window.scrollTo(0, 0);
+      loadBusy();
+    } catch { setFailed("We could not reach the server. Check your connection and try again."); }
+    finally { setSending(false); }
+  }
+
   if (done) {
     return (
       <div role="status" className="rounded-[28px] border border-line bg-paper p-8 md:p-12">
@@ -85,15 +144,27 @@ function Wizard() {
           <svg aria-hidden viewBox="0 0 24 24" className="size-7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7" /></svg>
         </span>
         <h2 className="mt-6 font-display text-5xl">You are all set, {form.name.split(" ")[0]}.</h2>
-        <p className="mt-4 text-lg text-soft">{t?.name} with {who} on {prettyDate} at {time}.</p>
-        <p className="mt-6 rounded-2xl bg-mist p-4 text-sm text-soft">This is a portfolio preview. No appointment was created and no data was sent or stored.</p>
-        <Link href="/" className="btn btn-ink mt-8">Back to home</Link>
+        <p className="mt-4 text-lg text-soft">{t?.name} with {done.who} on {prettyDate} at {time}.</p>
+        <p className="mt-6 rounded-2xl bg-mist p-4 text-sm text-soft">This time is now reserved in our calendar. You can cancel it from this device up to 24 hours before. Alba Dental is a concept clinic, so no real visit takes place.</p>
+        {notice && <p role="alert" className="mt-4 text-sm font-semibold">{notice}</p>}
+        <div className="mt-8 flex flex-wrap gap-3">
+          <Link href="/" className="btn btn-ink">Back to home</Link>
+          <button onClick={cancelSaved} className="btn btn-line">Cancel this appointment</button>
+        </div>
       </div>
     );
   }
 
   return (
     <div ref={top} className="scroll-mt-28">
+      {saved && (
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-mist p-5">
+          <p><span className="block font-semibold">Your upcoming appointment</span><span className="text-sm text-soft">{saved.text}</span></p>
+          <button onClick={cancelSaved} className="btn btn-line min-h-11 px-5">Cancel it</button>
+        </div>
+      )}
+      {notice && <p role="status" className="mb-6 font-semibold">{notice}</p>}
+      {failed && <p role="alert" className="mb-6 rounded-2xl border border-red-700 p-4 text-sm font-semibold text-red-800">{failed}</p>}
       <ol aria-label="Progress" className="mb-8 grid grid-cols-4 gap-2">
         {STEPS.map((s, i) => (
           <li key={s} aria-current={i === step ? "step" : undefined}>
@@ -176,9 +247,10 @@ function Wizard() {
           )}
 
           {step === 3 && (
-            <form noValidate onSubmit={(e) => { e.preventDefault(); if (validate()) setDone(true); }}>
+            <form noValidate onSubmit={(e) => { e.preventDefault(); submit(); }}>
               <h2 className="font-display text-4xl md:text-5xl">Almost done.</h2>
               <div className="mt-8 grid gap-5">
+                <input tabIndex={-1} autoComplete="off" aria-hidden name="website" value={website} onChange={(e) => setWebsite(e.target.value)} className="absolute -left-[9999px] size-px" />
                 {([["name", "Full name", "text", "name"], ["email", "Email", "email", "email"], ["phone", "Mobile phone", "tel", "tel"]] as const).map(([k, label, type, ac]) => (
                   <div key={k}>
                     <label htmlFor={k} className="block text-sm font-semibold">{label}</label>
@@ -196,11 +268,11 @@ function Wizard() {
                 <div>
                   <label className="flex items-start gap-3 text-sm">
                     <input type="checkbox" checked={form.consent} onChange={(e) => setForm({ ...form, consent: e.target.checked })} className="mt-1 size-5 accent-[var(--ink)]" />
-                    <span>I understand this is a portfolio preview and no real appointment will be made.</span>
+                    <span>I agree that my name, email and phone are stored to manage this booking and deleted 30 days after the date. This is a concept clinic: no real visit takes place.</span>
                   </label>
                   {errors.consent && <p className="mt-1.5 text-sm text-red-800">{errors.consent}</p>}
                 </div>
-                <button type="submit" className="btn btn-accent w-full sm:w-auto">Confirm appointment</button>
+                <button type="submit" disabled={sending} className="btn btn-accent w-full disabled:opacity-60 sm:w-auto">{sending ? "Booking..." : "Confirm appointment"}</button>
               </div>
             </form>
           )}
