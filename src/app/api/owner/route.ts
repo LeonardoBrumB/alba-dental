@@ -7,8 +7,9 @@ const no = (error: string, status: number) => Response.json({ error }, { status 
 
 export async function GET() {
   if (!(await validSession((await cookies()).get(ADMIN_COOKIE)?.value))) return no("Sign in.", 401);
-  const list = await upcoming(wallNow(TIME_ZONE).today);
-  return Response.json({ list: list.map((b) => ({ ...b, personName: personName(b.person), serviceName: serviceName(b.service), time: prettyTime(b.start) })) }, { headers: { "Cache-Control": "no-store" } });
+  const { today } = wallNow(TIME_ZONE);
+  const list = await upcoming(today);
+  return Response.json({ today, list: list.map((b) => ({ ...b, personName: personName(b.person), serviceName: serviceName(b.service), time: prettyTime(b.start) })) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(req: Request) {

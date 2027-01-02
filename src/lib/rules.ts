@@ -1,5 +1,5 @@
 import { clinic, isHoliday, team, treatments } from "@/config/clinic";
-import { clean, hoursUntil, isDate, isEmail } from "./time";
+import { clean, hoursUntil, isDate, isEmail, isPhone } from "./time";
 import type { NewBooking } from "./store";
 
 export const BUSINESS = clinic.name;
@@ -21,10 +21,10 @@ export function validate(v: Record<string, unknown>): NewBooking | string {
   if (ahead < 1 || ahead > 24 * 31) return "Choose a time in the next few weeks.";
   const candidates = team.filter((d) => d.treats.includes(t.id) && d.days.includes(weekday) && (v.person === "any" || v.person === d.id)).map((d) => d.id);
   if (!candidates.length) return "That dentist is not available on this day.";
-  const name = clean(v.name, 80), email = clean(v.email, 120).toLowerCase(), phone = clean(v.phone, 30);
+  const name = clean(v.name, 80), email = clean(v.email, 120).toLowerCase(), phone = clean(v.phone, 40);
   if (name.length < 2) return "Enter your full name.";
   if (!isEmail(email)) return "Enter a valid email address.";
-  if (phone.replace(/\D/g, "").length < 7) return "Enter a phone number we can text.";
+  if (!isPhone(phone)) return "Enter a 10-digit phone number, or start with + for other countries.";
   if (v.consent !== true) return "Please confirm to continue.";
   return { candidates, service: t.id, date, start, minutes: t.minutes, how: "In the office", name, email, phone, note: clean(v.note, 400) };
 }

@@ -7,5 +7,11 @@ export function wallNow(timeZone: string) {
 export const hoursUntil = (date: string, start: number, timeZone: string) => (Date.parse(`${date}T00:00:00Z`) + start * 60000 - wallNow(timeZone).ms) / 3600000;
 export const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
 export const clean = (v: unknown, max: number) => String(v ?? "").replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E<>]/g, " ").trim().slice(0, max);
-export const isEmail = (v: string) => /^[^@\s"']+@[^@\s"']+\.[^@\s"']+$/.test(v);
+// used by the form and by the server, so both always agree
+export const isEmail = (v: string) => /^[^@\s"<>]+@[^@\s"'<>]+\.[^@\s"'<>]+$/.test(v);
+/** A full US number, or an international one that starts with "+". */
+export function isPhone(v: string) {
+  const d = v.replace(/\D/g, "");
+  return v.trim().startsWith("+") ? d.length >= 8 && d.length <= 15 : /^1?[2-9]\d{9}$/.test(d);
+}
 export const prettyTime = (min: number) => `${((Math.floor(min / 60) + 11) % 12) + 1}:${String(min % 60).padStart(2, "0")} ${min < 720 ? "am" : "pm"}`;

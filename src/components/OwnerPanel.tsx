@@ -8,6 +8,7 @@ const day = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T00:00:0
 /** The front desk's day planner: arches and mint, like the rest of the clinic. */
 export default function OwnerPanel() {
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [today, setToday] = useState("");
   const [error, setError] = useState("");
   const [asking, setAsking] = useState(0);
   const [changing, setChanging] = useState(false);
@@ -15,10 +16,25 @@ export default function OwnerPanel() {
   const [who, setWho] = useState("Everyone");
 
   const load = useCallback(async () => {
-    const r = await fetch("/api/owner", { cache: "no-store" });
-    setRows(r.ok ? (await r.json()).list : null);
+    try {
+      const r = await fetch("/api/owner", { cache: "no-store" });
+      if (r.status === 401) return setRows(null);
+      if (!r.ok) return;
+      const j = await r.json();
+      setToday(j.today);
+      setRows(j.list);
+    } catch {} // offline for a moment: keep what is on the screen
   }, []);
   useEffect(() => { load(); }, [load]);
+  // a panel left open stays current: new bookings, and "today" after midnight
+  const signedIn = rows !== null;
+  useEffect(() => {
+    if (!signedIn) return;
+    const refresh = () => { if (!document.hidden) load(); };
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [signedIn, load]);
 
   async function login(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -56,9 +72,14 @@ export default function OwnerPanel() {
       </section>
     );
 
-  const active = rows.filter((r) => r.status === "active");
   const shown = rows.filter((r) => who === "Everyone" || r.personName === who);
+  const active = shown.filter((r) => r.status === "active");
   const dates = [...new Set(shown.map((r) => r.date))];
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const key = new Date(Date.parse(`${today}T00:00:00Z`) + i * 86400000).toISOString().slice(0, 10);
+    return { key, n: shown.filter((r) => r.date === key && r.status === "active").length };
+  });
+  const top = Math.max(1, ...week.map((x) => x.n));
   const people = ["Everyone", ...new Set(rows.map((r) => r.personName))];
 
   return (
@@ -96,47 +117,78 @@ export default function OwnerPanel() {
         </div>
       )}
 
+      <div className="mt-8 grid gap-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
+        <div className="rounded-b-3xl rounded-t-[6rem] bg-accent px-4 pb-6 pt-8 text-center text-accentink">
+          <p className="font-semibold">Today</p>
+          <p className="font-display text-8xl leading-none">{week[0].n}</p>
+          <p className="text-sm font-semibold">{week[0].n === 1 ? "visit" : "visits"}</p>
+        </div>
+        <figure className="min-w-0 rounded-3xl border border-line bg-white p-5">
+          <figcaption className="font-semibold">Next 7 days</figcaption>
+          <ul className="mt-3 grid h-36 grid-cols-7 items-end gap-1.5">
+            {week.map((x) => (
+              <li key={x.key} aria-label={`${day(x.key, { weekday: "long" })}: ${x.n}`} className="flex h-full flex-col items-center justify-end gap-1">
+                <span aria-hidden className="text-sm font-semibold">{x.n}</span>
+                <span aria-hidden className={`w-full max-w-9 rounded-t-full ${x.n ? "bg-ink" : "bg-line"}`} style={{ height: x.n ? `${Math.max(14, (x.n / top) * 70)}%` : "4px" }} />
+                <span aria-hidden className="text-xs text-soft">{day(x.key, { weekday: "short" })}</span>
+              </li>
+            ))}
+          </ul>
+        </figure>
+      </div>
+
       {shown.length === 0 && <p className="mt-10 rounded-3xl bg-mist p-10 text-center text-soft">No upcoming bookings.</p>}
 
-      {dates.map((d) => (
-        <div key={d} className="mt-10 grid gap-4 sm:grid-cols-[6.5rem_minmax(0,1fr)]">
-          <h2 className="flex items-baseline gap-3 sm:block sm:self-start sm:rounded-b-3xl sm:rounded-t-full sm:bg-mist sm:px-2 sm:pb-4 sm:pt-6 sm:text-center">
-            <span className="block text-sm font-semibold text-soft">{day(d, { weekday: "short" })}</span>
-            <span className="font-display block text-5xl leading-none">{day(d, { day: "numeric" })}</span>
-            <span className="block text-sm text-soft">{day(d, { month: "long" })}</span>
-          </h2>
-          <ul className="grid gap-3">
-            {shown.filter((r) => r.date === d).map((b) => {
-              const on = b.status === "active";
-              return (
-                <li key={b.id} className={`rounded-3xl border p-5 [overflow-wrap:anywhere] ${on ? "border-line bg-white" : "border-dashed border-line"}`}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className={`rounded-full px-4 py-1 font-semibold ${on ? "bg-ink text-paper" : "bg-mist text-soft line-through"}`}>{b.time}</span>
-                    <span className={`rounded-full px-3 py-1 text-sm font-semibold ${on ? "bg-accent text-accentink" : "bg-mist text-soft"}`}>{on ? "Confirmed" : "Cancelled"}</span>
-                  </div>
-                  <p className="font-display mt-3 text-2xl">{b.name}</p>
-                  <p className="text-soft">{b.serviceName} with {b.personName}</p>
-                  <p className="mt-2 flex flex-wrap gap-x-5 text-sm">
-                    <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`mailto:${b.email}`}>{b.email}</a>
-                    {b.phone && <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`tel:${b.phone}`}>{b.phone}</a>}
-                  </p>
-                  {b.note && <p className="mt-2 rounded-2xl bg-mist p-3 text-sm">{b.note}</p>}
-                  {on && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {asking === b.id ? (
-                        <>
-                          <button className="btn btn-ink min-h-11 px-5" onClick={async () => { await send({ action: "cancel", id: b.id }); setAsking(0); load(); }}>Yes, cancel it</button>
-                          <button className="btn btn-line min-h-11 px-5" onClick={() => setAsking(0)}>Keep</button>
-                        </>
-                      ) : <button className="btn btn-line min-h-11 px-5" onClick={() => setAsking(b.id)}>Cancel booking</button>}
+      {dates.map((d, i) => {
+        const list = shown.filter((r) => r.date === d);
+        const n = list.filter((r) => r.status === "active").length;
+        const near = d === today ? "Today" : d === week[1].key ? "Tomorrow" : "";
+        return (
+          <section key={d} aria-labelledby={`day-${d}`} className={`mt-10 rounded-3xl p-2 sm:p-3 ${i % 2 ? "bg-[color-mix(in_oklab,var(--accent)_22%,var(--paper))]" : "bg-mist"}`}>
+            <h2 id={`day-${d}`} className="day-head sticky z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-ink px-5 py-3 text-paper">
+              <span className="font-display text-5xl leading-none">{day(d, { day: "numeric" })}</span>
+              <span className="grid">
+                <span className="text-lg font-semibold">{day(d, { weekday: "long" })}</span>
+                <span className="text-sm opacity-80">{day(d, { month: "long" })}{near && `, ${near.toLowerCase()}`}</span>
+              </span>
+              <span className="ml-auto rounded-full bg-accent px-3 py-1 text-sm font-semibold text-accentink">{n} {n === 1 ? "visit" : "visits"}</span>
+            </h2>
+            <ul className="mt-2 grid gap-2 sm:mt-3 sm:gap-3">
+              {list.map((b) => {
+                const on = b.status === "active";
+                return (
+                  <li key={b.id} className={`rounded-2xl border p-5 [overflow-wrap:anywhere] ${on ? "border-line bg-white" : "border-dashed border-soft bg-paper"}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="flex items-center gap-3">
+                        <span className={`rounded-full px-4 py-1 font-semibold ${on ? "bg-ink text-paper" : "bg-mist text-soft line-through"}`}>{b.time}</span>
+                        <span className="text-sm font-semibold text-soft">{day(d, { weekday: "short", month: "short", day: "numeric" })}</span>
+                      </p>
+                      <span className={`rounded-full px-3 py-1 text-sm font-semibold ${on ? "bg-accent text-accentink" : "bg-mist text-soft"}`}>{on ? "Confirmed" : "Cancelled"}</span>
                     </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
+                    <p className="font-display mt-3 text-2xl">{b.name}</p>
+                    <p className="text-soft">{b.serviceName} with {b.personName}</p>
+                    <p className="mt-2 flex flex-wrap gap-x-5 text-sm">
+                      <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`mailto:${b.email}`}>{b.email}</a>
+                      {b.phone && <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`tel:${b.phone}`}>{b.phone}</a>}
+                    </p>
+                    {b.note && <p className="mt-2 rounded-2xl bg-mist p-3 text-sm">{b.note}</p>}
+                    {on && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {asking === b.id ? (
+                          <>
+                            <button className="btn btn-ink min-h-11 px-5" onClick={async () => { await send({ action: "cancel", id: b.id }); setAsking(0); load(); }}>Yes, cancel it</button>
+                            <button className="btn btn-line min-h-11 px-5" onClick={() => setAsking(0)}>Keep</button>
+                          </>
+                        ) : <button className="btn btn-line min-h-11 px-5" onClick={() => setAsking(b.id)}>Cancel booking</button>}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
     </section>
   );
 }

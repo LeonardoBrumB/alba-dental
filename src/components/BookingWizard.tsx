@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { clinic, isHoliday, team, treatments } from "@/config/clinic";
 import { TreatmentIcon } from "@/components/Icons";
+import { downloadCalendar, formatPhone } from "@/lib/booking-ui";
+import { isEmail, isPhone, wallNow } from "@/lib/time";
 
 const STEPS = ["Treatment", "Dentist", "Date and time", "Your details"] as const;
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -14,7 +16,8 @@ const keyOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.
 const fmtTime = (h: number, m: number) => `${((h + 11) % 12) + 1}:${pad(m)} ${h < 12 ? "am" : "pm"}`;
 
 type Busy = { person: string; date: string; start: number; minutes: number };
-type Saved = { ref: string; text: string };
+type Saved = { ref: string; text: string; visit?: { title: string; date: string; start: number; minutes: number } };
+const toCalendar = (v: NonNullable<Saved["visit"]>) => downloadCalendar({ ...v, timeZone: "America/Chicago", place: clinic.address.join(", "), details: "Demo booking on a concept website. No real visit takes place." });
 const STORE = "alba-booking";
 const api = (path: string, body: object) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -38,13 +41,18 @@ function Wizard() {
   const [time, setTime] = useState("");
   const [form, setForm] = useState({ name: "", email: "", phone: "", notes: "", consent: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [done, setDone] = useState<{ who: string } | null>(null);
+  const [done, setDone] = useState<{ who: string; visit: Saved } | null>(null);
   const [busy, setBusy] = useState<Busy[] | null>(null);
-  const [saved, setSaved] = useState<Saved | null>(null);
+  const [saved, setSaved] = useState<Saved[]>([]);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState("");
   const [notice, setNotice] = useState("");
   const [website, setWebsite] = useState("");
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  const keep = (list: Saved[]) => { setSaved(list); try { localStorage.setItem(STORE, JSON.stringify(list)); } catch {} };
+  // the form is gone, so the keyboard and the screen reader move to the confirmation
+  useEffect(() => { if (done) heading.current?.focus({ preventScroll: true }); }, [done]);
 
   const loadBusy = useCallback(async () => {
     try {
@@ -55,20 +63,25 @@ function Wizard() {
   }, []);
   useEffect(() => {
     loadBusy();
-    try {
-      const v: Saved | null = JSON.parse(localStorage.getItem(STORE) ?? "null");
-      if (v) api("/api/booking/manage", { ref: v.ref }).then((r) => r.json()).then((j) => { if (j.status === "active") setSaved(v); });
-    } catch {}
+    let list: Saved[] = [];
+    try { const v = JSON.parse(localStorage.getItem(STORE) ?? "[]"); list = Array.isArray(v) ? v : [v]; } catch {} // it used to hold a single visit
+    const today = wallNow("America/Chicago").today;
+    Promise.all(list.filter((v) => v?.ref && (!v.visit || v.visit.date >= today)).map(async (v) => {
+      try {
+        const r = await api("/api/booking/manage", { ref: v.ref });
+        // only forget a visit when the server says it is gone
+        return r.status === 404 || (r.ok && (await r.json()).status !== "active") ? null : v;
+      } catch { return v; }
+    })).then((x) => keep(x.filter((v): v is Saved => !!v)));
   }, [loadBusy]);
 
-  async function cancelSaved() {
-    if (!saved) return;
+  async function cancelSaved(visit: Saved) {
     try {
-      const r = await api("/api/booking/manage", { ref: saved.ref, action: "cancel" });
+      const r = await api("/api/booking/manage", { ref: visit.ref, action: "cancel" });
       if (!r.ok) return setNotice((await r.json()).error);
     } catch { return setNotice("We could not reach the server. Check your connection and try again."); }
-    try { localStorage.removeItem(STORE); } catch {}
-    setSaved(null); setDone(null); setStep(0); setTime(""); setDateKey("");
+    keep(saved.filter((v) => v.ref !== visit.ref));
+    setDone(null); setStep(0); setTime(""); setDateKey("");
     setNotice("Your appointment was cancelled and the time is free again.");
     loadBusy();
   }
@@ -103,21 +116,41 @@ function Wizard() {
   function go(n: number) {
     setStep(n);
     requestAnimationFrame(() => {
-      top.current?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+      top.current?.querySelector("ol")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
       // the button just pressed is gone, so focus moves to the new question
       const q = top.current?.querySelector<HTMLElement>("legend, h2");
       if (q) { q.tabIndex = -1; q.focus({ preventScroll: true }); }
     });
   }
 
+  type Field = "name" | "email" | "phone";
+  const check: Record<Field, (v: string) => string> = {
+    name: (v) => (v.trim().length < 2 ? "Enter your full name." : ""),
+    email: (v) => (isEmail(v.trim()) ? "" : "Enter a valid email address."),
+    phone: (v) => (isPhone(v) ? "" : "Enter a 10-digit phone number, or start with + for other countries."),
+  };
+  function typeIn(k: Field, input: HTMLInputElement) {
+    // only reformat while typing at the end, so editing in the middle keeps the cursor in place
+    const value = k === "phone" && input.selectionStart === input.value.length ? formatPhone(input.value) : input.value;
+    setForm((f) => ({ ...f, [k]: value }));
+    // an error goes away as soon as the field is right
+    if (errors[k] && !check[k](value)) setErrors((e) => ({ ...e, [k]: "" }));
+  }
+  function leave(k: Field) {
+    if (!form[k]) return;
+    const value = k === "phone" ? formatPhone(form[k]) : form[k];
+    setForm((f) => ({ ...f, [k]: value }));
+    setErrors((e) => ({ ...e, [k]: check[k](value) }));
+  }
+
   function validate() {
     const e: Record<string, string> = {};
-    if (form.name.trim().length < 2) e.name = "Enter your full name.";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) e.email = "Enter a valid email address.";
-    if (form.phone.replace(/\D/g, "").length < 7) e.phone = "Enter a phone number we can text.";
+    for (const k of ["name", "email", "phone"] as const) { const m = check[k](form[k]); if (m) e[k] = m; }
     if (!form.consent) e.consent = "Please confirm to continue.";
     setErrors(e);
-    return Object.keys(e).length === 0;
+    const first = Object.keys(e)[0];
+    if (first) document.getElementById(first)?.focus();
+    return !first;
   }
 
   const who = dentist === "any" ? "First available dentist" : team.find((d) => d.id === dentist)?.name;
@@ -132,12 +165,11 @@ function Wizard() {
       const j = await r.json();
       if (!r.ok) {
         setFailed(j.error);
-        if (j.taken) { setTime(""); setStep(2); await loadBusy(); }
+        if (j.taken) { setTime(""); go(2); await loadBusy(); }
         return;
       }
-      const v = { ref: j.ref, text: `${t.name} with ${j.personName} on ${prettyDate} at ${time}` };
-      try { localStorage.setItem(STORE, JSON.stringify(v)); } catch {}
-      setSaved(v); setNotice(""); setDone({ who: j.personName }); window.scrollTo(0, 0);
+      const v = { ref: j.ref, text: `${t.name} with ${j.personName} on ${prettyDate} at ${time}`, visit: { title: `${t.name} at ${clinic.name} (demo)`, date: dateKey, start: start!, minutes: t.minutes } };
+      keep([...saved, v]); setNotice(""); setDone({ who: j.personName, visit: v }); window.scrollTo(0, 0);
       loadBusy();
     } catch { setFailed("We could not reach the server. Check your connection and try again."); }
     finally { setSending(false); }
@@ -146,16 +178,17 @@ function Wizard() {
   if (done) {
     return (
       <div role="status" className="rounded-[28px] border border-line bg-paper p-8 md:p-12">
-        <span className="flex size-14 items-center justify-center rounded-full bg-accent text-accentink">
-          <svg aria-hidden viewBox="0 0 24 24" className="size-7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7" /></svg>
+        <span className="tick-pop flex size-20 items-center justify-center rounded-full bg-accent text-accentink">
+          <svg aria-hidden viewBox="0 0 24 24" className="tick-draw size-10" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path pathLength={1} d="M5 12.5l4.5 4.5L19 7" /></svg>
         </span>
-        <h2 className="mt-6 font-display text-5xl">You are all set, {form.name.split(" ")[0]}.</h2>
+        <h2 ref={heading} tabIndex={-1} className="mt-6 font-display text-5xl outline-none">You are all set, {form.name.split(" ")[0]}.</h2>
         <p className="mt-4 text-lg text-soft">{t?.name} with {done.who} on {prettyDate} at {time}.</p>
         <p className="mt-6 rounded-2xl bg-mist p-4 text-sm text-soft">This time is now reserved in our calendar. You can cancel it from this device up to 24 hours before. Alba Dental is a concept clinic, so no real visit takes place.</p>
         {notice && <p role="alert" className="mt-4 text-sm font-semibold">{notice}</p>}
         <div className="mt-8 flex flex-wrap gap-3">
+          {done.visit.visit && <button onClick={() => toCalendar(done.visit.visit!)} className="btn btn-accent">Add to calendar</button>}
           <Link href="/" className="btn btn-ink">Back to home</Link>
-          <button onClick={cancelSaved} className="btn btn-line">Cancel this appointment</button>
+          <button onClick={() => cancelSaved(done.visit)} className="btn btn-line">Cancel this appointment</button>
         </div>
       </div>
     );
@@ -163,15 +196,17 @@ function Wizard() {
 
   return (
     <div ref={top} className="scroll-mt-28">
-      {saved && (
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-mist p-5">
-          <p><span className="block font-semibold">Your upcoming appointment</span><span className="text-sm text-soft">{saved.text}</span></p>
-          <button onClick={cancelSaved} className="btn btn-line min-h-11 px-5">Cancel it</button>
+      {saved.length > 0 && <div className="mb-8 grid gap-4">{saved.map((v) => (
+        <div key={v.ref} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-mist p-5">
+          <p><span className="block font-semibold">Your upcoming appointment</span><span className="text-sm text-soft">{v.text}</span></p>
+          <div className="flex flex-wrap gap-2">
+            {v.visit && <button onClick={() => toCalendar(v.visit!)} className="btn btn-line min-h-11 px-5">Add to calendar</button>}
+            <button onClick={() => cancelSaved(v)} className="btn btn-line min-h-11 px-5">Cancel it</button>
+          </div>
         </div>
-      )}
+      ))}</div>}
       {notice && <p role="status" className="mb-6 font-semibold">{notice}</p>}
-      {failed && <p role="alert" className="mb-6 rounded-2xl border border-red-700 p-4 text-sm font-semibold text-red-800">{failed}</p>}
-      <ol aria-label="Progress" className="mb-8 grid grid-cols-4 gap-2">
+      <ol aria-label="Progress" className="mb-8 scroll-mt-28 grid grid-cols-4 gap-2">
         {STEPS.map((s, i) => (
           <li key={s} aria-current={i === step ? "step" : undefined}>
             <div className={`h-1 rounded-full transition-colors duration-500 ${i <= step ? "bg-ink" : "bg-line"}`} />
@@ -179,6 +214,7 @@ function Wizard() {
           </li>
         ))}
       </ol>
+      {failed && step < 3 && <p role="alert" className="mb-6 rounded-2xl border border-red-700 p-4 text-sm font-semibold text-red-800">{failed}</p>}
       <p className="mb-6 text-sm font-semibold text-soft sm:hidden">Step {step + 1} of 4: {STEPS[step]}</p>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
@@ -260,7 +296,7 @@ function Wizard() {
                 {([["name", "Full name", "text", "name"], ["email", "Email", "email", "email"], ["phone", "Mobile phone", "tel", "tel"]] as const).map(([k, label, type, ac]) => (
                   <div key={k}>
                     <label htmlFor={k} className="block text-sm font-semibold">{label}</label>
-                    <input id={k} type={type} autoComplete={ac} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })}
+                    <input id={k} type={type} autoComplete={ac} value={form[k]} onChange={(e) => typeIn(k, e.target)} onBlur={() => leave(k)}
                       aria-invalid={!!errors[k]} aria-describedby={errors[k] ? `${k}-e` : undefined}
                       className="mt-1.5 min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-base outline-none transition-colors focus:border-ink aria-[invalid=true]:border-red-700" />
                     {errors[k] && <p id={`${k}-e`} className="mt-1.5 text-sm text-red-800">{errors[k]}</p>}
@@ -273,12 +309,13 @@ function Wizard() {
                 </div>
                 <div>
                   <label className="flex items-start gap-3 text-sm">
-                    <input type="checkbox" aria-invalid={!!errors.consent} aria-describedby={errors.consent ? "consent-error" : undefined} checked={form.consent} onChange={(e) => setForm({ ...form, consent: e.target.checked })} className="mt-1 size-5 accent-[var(--ink)]" />
+                    <input id="consent" type="checkbox" aria-invalid={!!errors.consent} aria-describedby={errors.consent ? "consent-error" : undefined} checked={form.consent} onChange={(e) => { setForm({ ...form, consent: e.target.checked }); setErrors({ ...errors, consent: "" }); }} className="mt-1 size-5 accent-[var(--ink)]" />
                     <span>I agree that my name, email and phone are stored to manage this booking and deleted 30 days after the date. This is a concept clinic: no real visit takes place.</span>
                   </label>
                   {errors.consent && <p id="consent-error" className="mt-1.5 text-sm text-red-800">{errors.consent}</p>}
                 </div>
                 <button type="submit" disabled={sending} className="btn btn-accent w-full disabled:opacity-60 sm:w-auto">{sending ? "Booking..." : "Confirm appointment"}</button>
+                {failed && <p role="alert" className="rounded-2xl border border-red-700 p-4 text-sm font-semibold text-red-800">{failed}</p>}
               </div>
             </form>
           )}

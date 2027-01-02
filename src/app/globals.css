@@ -100,3 +100,15 @@ body {
 .answer .btn-ink { background: #0e2a33; color: #fff; }
 @keyframes answer { from { opacity: 0; transform: translateY(18px) scale(.97); } }
 @media (prefers-reduced-motion: reduce) { .answer { animation: none; } .bother { transition: none; } }
+
+/* the confirmation tick draws itself; with reduced motion it is simply there */
+@media (prefers-reduced-motion: no-preference) {
+  .tick-draw path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: tick-draw .6s .25s cubic-bezier(.6,0,.2,1) forwards; }
+  .tick-pop { animation: tick-pop .45s cubic-bezier(.2,1.6,.4,1) both; }
+}
+@keyframes tick-draw { to { stroke-dashoffset: 0; } }
+@keyframes tick-pop { from { transform: scale(.4); opacity: 0; } }
+
+/* owner panel: the day stays on screen, and moves up when the site header slides away */
+.day-head { top: 5.25rem; transition: top .5s; }
+html:has(header.-translate-y-full) .day-head { top: .5rem; }
